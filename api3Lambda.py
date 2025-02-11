@@ -4,17 +4,17 @@ import os
 from botocore.exceptions import BotoCoreError, NoCredentialsError
 
 # Initialize AWS clients
-rekognition = boto3.client('rekognition', region_name='ap-southeast-2')
+rekognition = boto3.client('rekognition')
 dynamodb = boto3.resource('dynamodb')
 
-# Get DynamoDB table from environment variable
+# DynamoDB table from environment variable
 TABLE_NAME = os.environ['TABLE_NAME']
 table = dynamodb.Table(TABLE_NAME)
 S3_BUCKET = os.environ['S3_BUCKET']
 
 
 def extract_tags_from_image(bucket_name, object_key):
-    """Extracts tags from an image using AWS Rekognition."""
+# Extracts tags from an image using AWS Rekognition 
     try:
         response = rekognition.detect_labels(
             Image={'S3Object': {'Bucket': bucket_name, 'Name': object_key}},
@@ -28,7 +28,7 @@ def extract_tags_from_image(bucket_name, object_key):
         return []
 
 def search_table_by_tags(tags):
-    """Queries DynamoDB to find images that have matching detected labels."""
+    # Queries DynamoDB to find images that have matching detected labels
     matching_thumbnails = set()
 
     # Scan table 
@@ -49,15 +49,19 @@ def lambda_handler(event, context):
 
         # Extract tags from uploaded image
         tags = extract_tags_from_image(S3_BUCKET, object_key)  # Fixed function call
+
         if not tags:
             return {'statusCode': 400, 'body': json.dumps({'error': 'No tags found'})}
 
         # Search database for matching images
         matching_images = search_table_by_tags(tags)
 
+        if not matching_images:
+            return {'statusCode': 400, 'body': json.dumps({'error': 'No matching tags found'})}
+
         return {
             'statusCode': 200,
-            'body': json.dumps({'thumbnails': matching_images})  
+            'body': json.dumps({'thumbnail url': matching_images})
         }
 
     except (KeyError, json.JSONDecodeError) as e:
