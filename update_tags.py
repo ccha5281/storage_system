@@ -39,7 +39,7 @@ def get_available_tags():
     }
 
 def save_user_tags(event):
-    """Save user-selected tags to the subscription table."""
+    #Save specific tags to the subscription table
     body = json.loads(event.get("body", "{}"))
     email = body.get("email")
     tags = body.get("tags", [])
