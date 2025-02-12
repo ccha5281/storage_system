@@ -1,11 +1,12 @@
 import boto3
-import json
 import cv2
 import numpy as np
+import os
+import json
 
 s3_client = boto3.client('s3')
 dynamodb = boto3.resource('dynamodb')
-table = dynamodb.Table('detectedobjects')
+table = dynamodb.Table('uploadedimages-a2g3')
 
 S3_BUCKET_NAME = 'config.yolo'
 YOLO_FILES = {
