@@ -1,11 +1,12 @@
 import boto3
-import json
 import cv2
 import numpy as np
+import os
+import json
 
 s3_client = boto3.client('s3')
 dynamodb = boto3.resource('dynamodb')
-table = dynamodb.Table('detectedobjects')
+table = dynamodb.Table('uploadedimages-a2g3')
 
 S3_BUCKET_NAME = 'config.yolo'
 YOLO_FILES = {
@@ -72,7 +73,8 @@ def update_tags(urls, tags, update_type):
         image_id = item['image_id']
         existing_tags = set(item.get('detected_labels', []))
 
-        tags = [str(tag) for tag in tags]  
+        # Ensure tags are strings
+        tags = [str(tag) for tag in tags]  # Force the tags to be strings
 
         # Add or remove tags based on update_type
         if update_type == 1:
