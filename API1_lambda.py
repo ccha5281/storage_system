@@ -8,15 +8,16 @@ table = dynamodb.Table("DetectedObjects")
 def lambda_handler(event, context):
     try:
         tags_with_counts = {}
+        http_method = event.get("httpMethod")
 
-        if event["Method"] == "GET":
-            if " " in event and event["queryStringParameters"]:
-                for key, value in event["queryStringParameters"].items():
-                    tag_name = value.strip()
-                    if tag_name:
-                        tags_with_counts[tag_name] = 1  
+        if http_method == "GET":
+            query_params = event.get("queryStringParameters", {})
+            for key, value in query_params.items():
+                tag_name = value.strip()
+                if tag_name:
+                    tags_with_counts[tag_name] = 1  
 
-        elif event["Method"] == "POST":
+        elif http_method == "POST":
             if "body" in event and event["body"]:
                 try:
                     body = json.loads(event["body"])
@@ -25,7 +26,7 @@ def lambda_handler(event, context):
                             if isinstance(tag, str):
                                 tag_name = tag.strip()
                                 if tag_name:
-                                    tags_with_counts[tag_name] = 1  
+                                    tags_with_counts[tag_name] = 1
                             else:
                                 return {
                                     "statusCode": 400,
@@ -39,7 +40,7 @@ def lambda_handler(event, context):
                 except json.JSONDecodeError:
                     return {
                         "statusCode": 400,
-                        "body": json.dumps({"error": "Invalid JSON format in request body."})
+                        "body": json.dumps({"error": "Invalid JSON format."})
                     }
 
         if not tags_with_counts:
@@ -50,33 +51,28 @@ def lambda_handler(event, context):
 
         matched_images = {}
 
-        for tag, min_count in tags_with_counts.items():
-            # Scan DynamoDB to match tag
-            response = table.scan(FilterExpression=Attr("Label").contains(tag)) 
-            for item in response.get("Items", []):
-                label = item["Label"]
-                tag_name, count = label.split(",")  #dynamotable has 'tag, count' as a string
-                count = int(count.strip())  # Convert the count to an integer
+        #Scanning any tag exists in "Label" field
+        filter_conditions = None
+        for tag in tags_with_counts:
+            condition = Attr("Label").contains(tag)
+            filter_conditions = condition if filter_conditions is None else filter_conditions | condition
 
-                # Check if the count is greater than or equal to the minimum count
-                if count >= min_count:
-                    image_key = item["image_key"]
-                    thumbnail_url = item.get("thumbnail_url")
+        response = table.scan(FilterExpression=filter_conditions)
 
-                    if thumbnail_url:
-                        if image_key not in matched_images:
-                            matched_images[image_key] = {"thumbnail_url": thumbnail_url, "matched_tags": 0}
-                        matched_images[image_key]["matched_tags"] += 1  
+        for item in response.get("Items", []):
+            labels = item.get("Label", [])
+            image_key = item["image_key"]
+            thumbnail_url = item.get("thumbnail_url")
 
-        final_images = [
-            item["thumbnail_url"] 
-            for item in matched_images.values() 
-            if item["matched_tags"] == len(tags_with_counts)
-        ]
+            # Check if the detected labels contain the required tags
+            matched_tags = sum(1 for tag in tags_with_counts if tag in labels)
+
+            if matched_tags == len(tags_with_counts) and thumbnail_url:
+                matched_images[image_key] = thumbnail_url
 
         return {
             "statusCode": 200,
-            "body": json.dumps({"links": final_images})
+            "body": json.dumps({"links": list(matched_images.values())})
         }
 
     except Exception as e:
