@@ -1,6 +1,5 @@
-#forms a list of tags from the detected objects table
-#saves the specific tags to the subscription table 
-
+#get tags from DetectedObjects table
+#post user selected tags in subscription table
 import boto3
 import json
 import re 
@@ -27,11 +26,14 @@ def get_available_tags():
 
     all_tags = set()
     for item in response.get("Items", []):
-        raw_labels = item.get("Label", "") 
+        label_str = item.get("Label", "")
 
-        # remove numbers using regex
-        tags = [tag.strip() for tag in raw_labels.split(",") if not re.match(r"^\d+$", tag.strip())]
-        all_tags.update(tags) 
+        if isinstance(label_str, str):
+            parts = label_str.split(",")  # Split "tag, count"
+            if len(parts) == 2:
+                tag = parts[0].strip()  # Extract only the tag
+                if not re.match(r"^\d+$", tag): 
+                    all_tags.add(tag)
 
     return {
         "statusCode": 200,
@@ -39,25 +41,34 @@ def get_available_tags():
     }
 
 def save_user_tags(event):
-    #Save specific tags to the subscription table
-    body = json.loads(event.get("body", "{}"))
-    email = body.get("email")
-    tags = body.get("tags", [])
+    # Save specific tags to the subscription table
+    try:
+        body = json.loads(event.get("body", "{}"))
+        email = body.get("email")
+        tags = body.get("tags", [])
 
-    if not email or not isinstance(tags, list):
+        if not email or not isinstance(tags, list):
+            return {
+                "statusCode": 400,
+                "body": json.dumps("Invalid request: Please enter your email and a list of tags.")
+            }
+
+        # Store each (email, tag) pair separately
+        for tag in tags:
+            subscriptions_table.put_item(
+                Item={
+                    "email": email,
+                    "tag": tag.strip()  # Store tag
+                }
+            )
+
+        return {
+            "statusCode": 200,
+            "body": json.dumps(f"Tags updated for {email}: {tags}")
+        }
+    
+    except json.JSONDecodeError:
         return {
             "statusCode": 400,
-            "body": json.dumps("Invalid request: Please enter your email and a list of tags.")
+            "body": json.dumps("Invalid JSON format in request body.")
         }
-
-    subscriptions_table.put_item(
-        Item={
-            "email": email,
-            "tags": tags
-        }
-    )
-
-    return {
-        "statusCode": 200,
-        "body": json.dumps(f"Tags updated for {email}: {tags}")
-    }

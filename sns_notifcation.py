@@ -3,58 +3,71 @@
 
 import boto3
 import json
+from boto3.dynamodb.conditions import Attr
 
-
-dynamodb = boto3.resource('dynamodb')
-sns = boto3.client('sns')
-detected_objects_table = dynamodb.Table('DetectedObjects')
-subscriptions_table = dynamodb.Table('subscription')
+dynamodb = boto3.resource("dynamodb")
+sns = boto3.client("sns")
+detected_objects_table = dynamodb.Table("DetectedObjects")
+subscriptions_table = dynamodb.Table("subscription")
 
 SNS_TOPIC_ARN = "arn:aws:sns:ap-southeast-2:891612566718:SNS:dc6d2705-5f62-419e-a57d-638edcb87da0"
 
 def lambda_handler(event, context):
-    # Extract image ID from s3 bucket when an image is uploaded
-    image_id = event['Records'][0]['s3']['object']['key']
-    
-    detected_response = detected_objects_table.get_item(Key={'image_key': image_id})
-    if 'Item' not in detected_response:
-        print(f"No detected objects found for image {image_id}")
-        return {'statusCode': 404, 'body': "No detected objects found"}
-    
-    detected_tags = set(detected_response['Item'].get('Label', "").split(", ")) 
-    thumbnail_url = detected_response['Item']['thumbnail_url']
+    try:
+        image_id = event["Records"][0]["s3"]["object"]["key"]
 
-    print(f"Detected tags: {detected_tags}")
+        # Query detected objects
+        detected_response = detected_objects_table.query(
+            KeyConditionExpression=Key("image_key").eq(image_id)
+        )
+        #if the image is not there anymore
+        detected_items = detected_response.get("Items", [])
+        assert detected_items, "Unexpected: No detected objects found" 
 
-    # Scan the subscription table for users subscribed to these tags
-    subscriptions_response = subscriptions_table.scan()
-    matching_users = []
+        detected_tags = set()
+        for item in detected_response["Items"]:
+            labels = item.get("Label", [])  #separate the list of "tag, count" strings
+            for label in labels:
+                parts = label.split(",")
+                if len(parts) == 2:
+                    tag = parts[0].strip()  # Extract tag name
+                    detected_tags.add(tag)
 
-    for item in subscriptions_response.get('Items', []):
-        subscribed_tags = set(item.get('tags', [])) 
-        
-        # If any detected tag matches user-subscribed tags
-        if detected_tags.intersection(subscribed_tags):
-            user_email = item.get('email')
-            if user_email:
-                matching_users.append(user_email)
+        thumbnail_url = detected_response["Items"][0].get("thumbnail_url")
 
-    print(f"Users to notify: {matching_users}")
+        print(f"Detected tags: {detected_tags}")
 
-    # Send email to user
-    for user_email in matching_users:
-        message = f"New image detected with tags: {', '.join(detected_tags)}. View here: {thumbnail_url}"
-        
-        sns.publish(
-            TopicArn=SNS_TOPIC_ARN,
-            Message=message,
-            Subject="New Image Alert",
-            MessageAttributes={
-                'email': {'DataType': 'String', 'StringValue': user_email}
-            }
+        # Scan subscriptions table to find users subscribed to any of these tags
+        subscription_response = subscriptions_table.scan(
+            FilterExpression=Attr("tags").is_in(list(detected_tags))
         )
 
-    return {
-        'statusCode': 200,
-        'body': json.dumps(f"Notifications sent to {len(matching_users)} users.")
-    }
+        matching_users = {item["email"] for item in subscription_response.get("Items", [])}
+
+        print(f"Users to notify: {matching_users}")
+
+        if not matching_users:
+            return {
+                "statusCode": 200,
+                "body": json.dumps("No users subscribed to these tags."),
+            }
+
+        # Send notifications via SNS
+        message = f"New image detected with tags: {', '.join(detected_tags)}.\nView here: {thumbnail_url}"
+
+        for email in matching_users:
+            response = sns.publish(
+                TopicArn=SNS_TOPIC_ARN, 
+                Message=message,
+                Subject="New Image Alert"
+            )
+            print(f"Sent notification to {email}: {response}")
+
+        return {
+            "statusCode": 200,
+            "body": json.dumps(f"Notifications sent to {len(matching_users)} users."),
+        }
+
+    except Exception as e:
+        print(f"Error: {e}")
+        return {"statusCode": 500, "body": json.dumps({"error": str(e)})}
