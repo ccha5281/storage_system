@@ -6,13 +6,13 @@ subscriptions_table = dynamodb.Table('subscription')
 
 def lambda_handler(event, context):
     try:
-        body = json.loads(event['body'])
-        email = body.get('email')
+        claims = event.get('requestContext', {}).get('authorizer', {}).get('claims', {})
+        email = claims.get('email')  # Get email from Cognito
 
         if not email:
             return {
-                "statusCode": 400,
-                "body": json.dumps({"message": "Email is required."})
+                "statusCode": 403,
+                "body": json.dumps({"message": "Unable to subscribe"})
             }
 
         default_tags = ["cat", "dog", "car"]
