@@ -3,7 +3,7 @@
 
 import boto3
 import json
-from boto3.dynamodb.conditions import Attr
+from boto3.dynamodb.conditions import Key, Attr
 
 dynamodb = boto3.resource("dynamodb")
 sns = boto3.client("sns")
