@@ -1,38 +1,27 @@
 import boto3
 from boto3.dynamodb.conditions import Attr
 import json
-from collections import Counter
 
 dynamodb = boto3.resource("dynamodb")
 table = dynamodb.Table("DetectedObjects")
 
 def lambda_handler(event, context):
     try:
-        tags_with_counts = Counter() 
+        tags_with_limits = {}  
         http_method = event.get("httpMethod")
 
-        if http_method == "GET":
-            query_params = event.get("queryStringParameters", {})
-            for key, value in query_params.items():
-                tag_name = value.strip()
-                if tag_name:
-                    tags_with_counts[tag_name] += 1  
-
-        elif http_method == "POST":
+        if http_method == "POST":
             if "body" in event and event["body"]:
                 try:
                     body = json.loads(event["body"])
                     if "tags" in body and isinstance(body["tags"], list):
-                        for tag in body["tags"]:
-                            if isinstance(tag, str):
-                                tag_name = tag.strip()
-                                if tag_name:
-                                    tags_with_counts[tag_name] += 1  
+                        for i in range(0, len(body["tags"]), 2):  
+                            tag_name = body["tags"][i].strip()
+                            if i + 1 < len(body["tags"]) and body["tags"][i + 1].isdigit():
+                                max_count = int(body["tags"][i + 1])
                             else:
-                                return {
-                                    "statusCode": 400,
-                                    "body": json.dumps({"error": "Tags must be strings."})
-                                }
+                                max_count = 1  
+                            tags_with_limits[tag_name] = max_count
                     else:
                         return {
                             "statusCode": 400,
@@ -44,7 +33,7 @@ def lambda_handler(event, context):
                         "body": json.dumps({"error": "Invalid JSON format."})
                     }
 
-        if not tags_with_counts:
+        if not tags_with_limits:
             return {
                 "statusCode": 400,
                 "body": json.dumps({"error": "No tags provided."})
@@ -53,7 +42,7 @@ def lambda_handler(event, context):
         matched_images = {}
 
         filter_conditions = None
-        for tag in tags_with_counts:
+        for tag in tags_with_limits:
             condition = Attr("Label").contains(tag)
             filter_conditions = condition if filter_conditions is None else filter_conditions | condition
 
@@ -70,21 +59,19 @@ def lambda_handler(event, context):
                     count = int(parts[1].strip())  
                     tag_counts[tag_name] = count  
 
-            is_valid = all(
-                tag in tag_counts and tag_counts[tag] >= required_count
-                for tag, required_count in tags_with_counts.items()
-            )
+    
+            is_valid = all(tag_counts.get(tag, 0) <= limit for tag, limit in tags_with_limits.items())
 
             if is_valid:
                 image_key = item["image_key"]
                 thumbnail_url = item.get("thumbnail_url")
-                original_url = item.get("original_url")  
+                original_url = item.get("original_url")
 
                 if thumbnail_url and original_url:
                     matched_images[image_key] = {
                         "thumbnail": thumbnail_url,
                         "full": original_url,
-                        "tags": tag_counts  
+                        "tags": tag_counts
                     }
 
         if not matched_images:
