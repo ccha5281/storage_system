@@ -1,13 +1,14 @@
 import boto3
 from boto3.dynamodb.conditions import Attr
 import json
+from collections import Counter
 
 dynamodb = boto3.resource("dynamodb")
 table = dynamodb.Table("DetectedObjects")
 
 def lambda_handler(event, context):
     try:
-        tags_with_counts = {}
+        tags_with_counts = Counter() 
         http_method = event.get("httpMethod")
 
         if http_method == "GET":
@@ -15,7 +16,7 @@ def lambda_handler(event, context):
             for key, value in query_params.items():
                 tag_name = value.strip()
                 if tag_name:
-                    tags_with_counts[tag_name] = 1  
+                    tags_with_counts[tag_name] += 1  
 
         elif http_method == "POST":
             if "body" in event and event["body"]:
@@ -26,7 +27,7 @@ def lambda_handler(event, context):
                             if isinstance(tag, str):
                                 tag_name = tag.strip()
                                 if tag_name:
-                                    tags_with_counts[tag_name] = 1
+                                    tags_with_counts[tag_name] += 1  
                             else:
                                 return {
                                     "statusCode": 400,
@@ -51,7 +52,6 @@ def lambda_handler(event, context):
 
         matched_images = {}
 
-        # Scanning any tag that exists in "Label" field
         filter_conditions = None
         for tag in tags_with_counts:
             condition = Attr("Label").contains(tag)
@@ -60,16 +60,32 @@ def lambda_handler(event, context):
         response = table.scan(FilterExpression=filter_conditions)
 
         for item in response.get("Items", []):
-            labels = item.get("Label", [])
-            image_key = item["image_key"]
-            thumbnail_url = item.get("thumbnail_url")
-            original_url = item.get("original_url")  # Full-size image
+            tag_counts = {}
 
-            if thumbnail_url and original_url:
-                matched_images[image_key] = {
-                    "thumbnail": thumbnail_url,
-                    "full": original_url
-                }
+            raw_labels = item.get("Label", []) 
+            for entry in raw_labels:
+                parts = entry.split(",")  # Split "tag, count"
+                if len(parts) == 2:
+                    tag_name = parts[0].strip()
+                    count = int(parts[1].strip())  
+                    tag_counts[tag_name] = count  
+
+            is_valid = all(
+                tag in tag_counts and tag_counts[tag] >= required_count
+                for tag, required_count in tags_with_counts.items()
+            )
+
+            if is_valid:
+                image_key = item["image_key"]
+                thumbnail_url = item.get("thumbnail_url")
+                original_url = item.get("original_url")  
+
+                if thumbnail_url and original_url:
+                    matched_images[image_key] = {
+                        "thumbnail": thumbnail_url,
+                        "full": original_url,
+                        "tags": tag_counts  
+                    }
 
         if not matched_images:
             return {
@@ -78,10 +94,13 @@ def lambda_handler(event, context):
                 "body": "<html><body><h3>No matching images found.</h3></body></html>"
             }
 
-        # Generate HTML content
+        # Generate full size image
         image_html = "".join(
+            f'<div style="margin-bottom: 10px;">'
             f'<a href="{data["full"]}" target="_blank">'
             f'<img src="{data["thumbnail"]}" alt="Thumbnail" style="max-width: 150px; height: auto; margin: 5px;"></a>'
+            f'<p>Tags: {", ".join([f"{tag} ({count})" for tag, count in data["tags"].items()])}</p>'
+            f'</div>'
             for _, data in matched_images.items()
         )
 
